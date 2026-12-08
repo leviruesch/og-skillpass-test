@@ -356,7 +356,7 @@ const coachOpts = () => coachUsers().map(u => '<option value="' + u.uid + '">' +
 function admCourses() {
   let h = '<div class="cat"><h3>Kurse und Kinder</h3></div>';
   h += S.courses.map(c => '<div class="card" style="margin-bottom:10px"><div class="row" style="justify-content:space-between"><div><b>' + esc(c.name) + '</b><div class="mut">' + esc(c.when) + ' · ' + esc(S.kinds[c.kind] || c.kind) + ' · ' + esc(coachNames(c) || 'ohne Coach') + '</div></div><button class="btn ghost sm" data-act="editcourse" data-id="' + c.id + '">Bearbeiten</button></div>' + c.kids.map(k => '<div class="kidrow"><span>' + esc(S.kids[k]) + '</span><div class="row" style="flex:0 0 auto;flex-wrap:nowrap"><select data-move="' + k + '" data-from="' + c.id + '" aria-label="Kind verschieben"><option value="">Verschieben nach …</option>' + S.courses.filter(x => x.id !== c.id).map(x => '<option value="' + x.id + '">' + esc(x.name) + '</option>').join('') + '</select><button class="btn danger sm" data-act="rmkid" data-k="' + k + '" data-c="' + c.id + '" aria-label="Kind entfernen">×</button></div></div>').join('') + '<div class="kidrow"><input id="ak_' + c.id + '" placeholder="Kind hinzufügen (Vor- und Nachname)" aria-label="Neues Kind"><button class="btn sm" data-act="addkid" data-c="' + c.id + '">＋</button></div></div>').join('') || '<div class="card mut">Noch keine Kurse.</div>';
-  h += '<div class="cat"><h3>Import aus Excel</h3></div><div class="card"><div class="mut" style="margin-bottom:8px">Zwei Spalten aus Excel hier einfügen: Name, dann Kursname (oder ein Teil davon).</div><div class="fld mono"><textarea id="imp" aria-label="Importliste" placeholder="Anna Beispiel&#9;MoB1&#10;Paul Probe&#9;Acro">' + esc(S.ui.impText || '') + '</textarea></div><div class="row"><button class="btn" data-act="import">Importieren</button></div>' + (S.ui.impMsg ? '<div style="margin-top:10px;color:var(--ok)">' + esc(S.ui.impMsg) + '</div>' : '') + '</div>';
+  h += '<div class="cat"><h3>Import aus Excel</h3></div><div class="card"><div class="mut" style="margin-bottom:8px">Zwei Spalten aus Excel hier einfügen: Name, dann Kursname (oder ein Teil davon). Kurse, die es noch nicht gibt, kann die App für dich anlegen.</div><div class="fld mono"><textarea id="imp" aria-label="Importliste" placeholder="Anna Beispiel&#9;MoB1&#10;Paul Probe&#9;Acro">' + esc(S.ui.impText || '') + '</textarea></div><label class="chk"><input type="checkbox" id="imp_auto">Fehlende Kurse automatisch anlegen (Kursname = Text aus Spalte 2)</label><div class="fld"><label for="imp_kind">Kurstyp für automatisch angelegte Kurse</label><select id="imp_kind">' + Object.entries(S.kinds).map(([id, l]) => '<option value="' + id + '">' + esc(l) + '</option>').join('') + '</select></div><div class="row"><button class="btn" data-act="import">Importieren</button></div>' + (S.ui.impMsg ? '<div style="margin-top:10px;color:var(--ok)">' + esc(S.ui.impMsg) + '</div>' : '') + '</div>';
   h += '<div class="cat"><h3>Neuer Kurs</h3></div><div class="card"><div class="fld"><label for="nc_name">Name</label><input id="nc_name" placeholder="z. B. SaP Parkour Einsteiger"></div><div class="fld"><label for="nc_when">Tag und Zeit</label><input id="nc_when" placeholder="Sa 10:00"></div><div class="fld"><label for="nc_kind">Kurstyp</label><select id="nc_kind">' + Object.entries(S.kinds).map(([id, l]) => '<option value="' + id + '">' + esc(l) + '</option>').join('') + '</select></div><div class="fld"><label for="nc_coach">Coach</label><select id="nc_coach"><option value="">ohne Coach</option>' + coachOpts() + '</select></div><button class="btn" data-act="newcourse">Kurs anlegen</button></div>';
   return h;
 }
@@ -571,16 +571,24 @@ document.addEventListener('click', e => {
     /* --- Verwaltung --- */
     case 'import': {
       if (!leadOnly()) return;
-      const lines = (val('imp') || '').split('\n').map(x => x.trim()).filter(Boolean); let ok = 0, miss = 0, dup = 0; const up = {};
+      const lines = (val('imp') || '').split('\n').map(x => x.trim()).filter(Boolean); let ok = 0, miss = 0, dup = 0, made = 0; const up = {}, newC = {};
+      const auto = chk('imp_auto'), kind = val('imp_kind');
       lines.forEach(l => {
-        const p = l.split(/\t|;|,/).map(x => x.trim()); const name = p[0], cn = (p[1] || '').toLowerCase();
-        const cc = cn && S.courses.find(x => x.name.toLowerCase().includes(cn));
-        if (!name || !cc) { miss++; return; }
-        if (cc.kids.some(k => S.kids[k] === name) || Object.keys(up).some(pp => pp.startsWith('courseData/' + cc.id + '/') && up[pp].name === name)) { dup++; return; }
-        up['courseData/' + cc.id + '/kids/' + FB.key('courseData/' + cc.id + '/kids')] = { name }; ok++;
+        const p = l.split(/\t|;/).map(x => x.trim()); const name = p[0], cn = (p[1] || '').toLowerCase();
+        let cid = null;
+        if (cn) { const ex = S.courses.find(x => x.name.toLowerCase() === cn) || S.courses.find(x => x.name.toLowerCase().includes(cn)); if (ex) cid = ex.id; else if (newC[cn]) cid = newC[cn]; }
+        if (!cid && auto && cn && name) {
+          cid = FB.key('courses'); newC[cn] = cid; made++;
+          up['courses/' + cid] = { name: p[1], when: '–', kind, level: 'Alle Stufen', order: FB.now() };
+        }
+        if (!name || !cid) { miss++; return; }
+        const have = (S.courses.find(x => x.id === cid) || { kids: [] }).kids.some(k => S.kids[k] === name);
+        const dupNew = Object.keys(up).some(pp => pp.startsWith('courseData/' + cid + '/') && up[pp].name === name);
+        if (have || dupNew) { dup++; return; }
+        up['courseData/' + cid + '/kids/' + FB.key('courseData/' + cid + '/kids')] = { name }; ok++;
       });
-      S.ui.impText = ''; S.ui.impMsg = ok + ' Kinder importiert' + (dup ? ', ' + dup + ' schon vorhanden' : '') + (miss ? ', ' + miss + ' Zeile(n) ohne passenden Kurs (bitte prüfen)' : '') + '.';
-      (ok ? run(FB.update(up)) : Promise.resolve()).then(render); break;
+      S.ui.impText = ''; S.ui.impMsg = ok + ' Kinder importiert' + (made ? ', ' + made + ' Kurse neu angelegt' : '') + (dup ? ', ' + dup + ' schon vorhanden' : '') + (miss ? ', ' + miss + ' Zeile(n) ohne passenden Kurs (bitte prüfen)' : '') + '.';
+      (ok ? run(FB.update(clean(up))) : Promise.resolve()).then(render); break;
     }
     case 'newcourse': {
       if (!leadOnly()) return;
