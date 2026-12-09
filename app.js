@@ -35,6 +35,9 @@ const stKeys = v => Object.keys(stMap(v));
 const stPts = (key, arr) => Object.values(arr || []).slice(0, stgInfo(key).n).reduce((a, b) => a + (b ? 1 : 0), 0);
 function stSel(k, v) { const m = stMap(v), ks = Object.keys(m), s = S.ui.stgSel && S.ui.stgSel[k]; return s && m[s] ? s : ks[ks.length - 1]; }
 
+/* Level: mehrere Level pro Kind möglich. Gespeichert als {l:{1:1,3:1}}, alte Einzelwerte (Zahl) werden weiter gelesen. */
+function lvSet(v) { if (v === undefined || v === null) return []; if (typeof v === 'number') return [v]; return Object.keys(v.l || {}).map(Number).sort((a, b) => a - b); }
+const lvTxt = a => a.map(n => 'L' + n).join(' · ');
 function catIdx(c) { const i = S.cats.indexOf(c); return i < 0 ? 999 : i; }
 function tasksOf(c) {
   const std = Object.keys(S.tasks).filter(id => S.tasks[id].kinds.includes(c.kind));
@@ -48,16 +51,17 @@ function hasVal(t, v) {
   if (v === undefined || v === null) return false;
   if (t.type === 'num' || t.type === 'time') return !!(v.a && Object.keys(v.a).length);
   if (t.type === 'stage') return stKeys(v).length > 0;
+  if (t.type === 'level') return lvSet(v).length > 0;
   return true;
 }
 function typeLabel(t) {
-  return { stars: 'Sterne 1–' + (t.max || 5), level: 'Level 1–' + (t.max || 3), pm: '+ gekonnt · ~ teilweise · – noch nicht', num: 'Zahl in ' + (t.unit || ''), time: 'Zeit in Sekunden (beste zählt)', stage: 'Stage und Checkpoints' }[t.type] || t.type;
+  return { stars: 'Sterne 1–' + (t.max || 5), level: 'Level 1–' + (t.max || 3) + ' (mehrere möglich)', pm: '+ gekonnt · ~ teilweise · – noch nicht', num: 'Zahl in ' + (t.unit || ''), time: 'Zeit in Sekunden (beste zählt)', stage: 'Stage und Checkpoints' }[t.type] || t.type;
 }
 function short(t, v) {
   if (!hasVal(t, v)) return null;
   switch (t.type) {
     case 'stars': return v + '/' + (t.max || 5);
-    case 'level': return 'L' + v;
+    case 'level': return lvTxt(lvSet(v));
     case 'pm': return { p: '+', m: '~', x: '–' }[v];
     case 'num': case 'time': return fmt(bestOf(t, v)) + ' ' + t.unit;
     case 'stage': { const m = stMap(v); return Object.keys(m).map(k => stgInfo(k).label + ' ' + stPts(k, m[k]) + '/' + stgInfo(k).n).join(' · '); }
@@ -69,7 +73,7 @@ function certVal(t, v) {
   if (!hasVal(t, v)) return null;
   switch (t.type) {
     case 'stars': return { big: starsHtml(v, t.max || 5), sub: v + ' von ' + (t.max || 5) + ' Sternen', compact: starsHtml(v, t.max || 5) };
-    case 'level': return { big: 'Level ' + v, sub: '', compact: 'Level ' + v };
+    case 'level': { const a = lvSet(v), w = (a.length > 1 ? 'Level ' : 'Level ') + a.join(' + '); return { big: w, sub: a.length > 1 ? a.length + ' von ' + (t.max || 3) + ' Leveln' : '', compact: w, txt: true }; }
     case 'pm': { const w = { p: 'gekonnt', m: 'teilweise', x: 'noch nicht' }[v]; return { big: w, sub: '', compact: w, txt: true }; }
     case 'num': case 'time': { const b = fmt(bestOf(t, v)); return { big: b + '<small>' + esc(t.unit) + '</small>', sub: 'Bestwert', compact: b + ' ' + esc(t.unit) }; }
     case 'stage': { const m = stMap(v), ks = Object.keys(m); return { big: ks.map(k => esc(stgInfo(k).label)).join(' · '), sub: ks.map(k => stPts(k, m[k]) + ' von ' + stgInfo(k).n).join(' · ') + ' Checkpoints', compact: ks.map(k => esc(stgInfo(k).label) + ' ' + stPts(k, m[k]) + '/' + stgInfo(k).n).join(', '), txt: true, wrap: true }; }
@@ -287,7 +291,7 @@ function tabTasks(c) {
 function widget(t, c, k) {
   const v = getV(c.id, t.id, k);
   if (t.type === 'stars') return '<div class="seg stars">' + Array.from({ length: t.max || 5 }, (_, i) => i + 1).map(n => '<button class="' + (v >= n ? 'on' : '') + '" data-act="set" data-k="' + k + '" data-v="' + n + '" aria-label="' + n + ' Sterne">★</button>').join('') + '</div>';
-  if (t.type === 'level') return '<div class="seg">' + Array.from({ length: t.max || 3 }, (_, i) => i + 1).map(n => '<button class="' + (v === n ? 'on' : '') + '" data-act="set" data-k="' + k + '" data-v="' + n + '">L' + n + '</button>').join('') + '</div>';
+  if (t.type === 'level') { const have = lvSet(v); return '<div class="mut" style="margin-bottom:6px">Alle geschafften Level antippen.</div><div class="seg">' + Array.from({ length: t.max || 3 }, (_, i) => i + 1).map(n => '<button class="' + (have.includes(n) ? 'on' : '') + '" data-act="lvl" data-k="' + k + '" data-v="' + n + '">L' + n + '</button>').join('') + '</div>'; }
   if (t.type === 'pm') return '<div class="seg pm">' + [['p', '+'], ['m', '~'], ['x', '–']].map(([a, l]) => '<button class="' + (v === a ? 'on' : '') + '" data-act="set" data-k="' + k + '" data-v="' + a + '" aria-label="' + l + '">' + l + '</button>').join('') + '</div>';
   if (t.type === 'num' || t.type === 'time') {
     const a = v && v.a ? Object.values(v.a) : [], b = bestOf(t, v), bi = a.indexOf(b);
@@ -376,7 +380,7 @@ function admStages() {
 }
 function admSem() {
   const s = S.semester;
-  let h = '<div class="cat"><h3>Aktuelles Semester</h3></div><div class="card"><div class="fld"><label for="se_name">Name</label><input id="se_name" value="' + esc(s.name) + '"></div><div class="row"><div class="fld" style="flex:1"><label for="se_from">Von</label><input id="se_from" type="date" value="' + esc(s.from) + '"></div><div class="fld" style="flex:1"><label for="se_to">Bis</label><input id="se_to" type="date" value="' + esc(s.to) + '"></div></div><button class="btn" data-act="savesem">Speichern</button><div class="mut" style="margin-top:8px">Auf den Urkunden steht: ' + esc(semLine(s)) + '</div></div>';
+  let h = '<div class="cat"><h3>Datensicherung</h3></div><div class="card"><div class="mut" style="margin-bottom:8px">Lädt alle Kurse, Kinder, Ergebnisse, Aufgaben und das Archiv als Datei herunter. Vor grossen Änderungen und regelmässig machen.</div><button class="btn" data-act="backup">Backup herunterladen</button></div><div class="cat"><h3>Aktuelles Semester</h3></div><div class="card"><div class="fld"><label for="se_name">Name</label><input id="se_name" value="' + esc(s.name) + '"></div><div class="row"><div class="fld" style="flex:1"><label for="se_from">Von</label><input id="se_from" type="date" value="' + esc(s.from) + '"></div><div class="fld" style="flex:1"><label for="se_to">Bis</label><input id="se_to" type="date" value="' + esc(s.to) + '"></div></div><button class="btn" data-act="savesem">Speichern</button><div class="mut" style="margin-top:8px">Auf den Urkunden steht: ' + esc(semLine(s)) + '</div></div>';
   h += '<div class="cat"><h3>Neues Semester starten</h3></div><div class="card"><div class="mut" style="margin-bottom:10px">Das aktuelle Semester wird mit allen Kursen, Kindern, Ergebnissen und den heutigen Aufgaben im Archiv gespeichert. Danach sind Kurse und Kinder leer, Aufgaben und Stages bleiben.</div><div class="fld"><label for="ns_name">Name des neuen Semesters</label><input id="ns_name" placeholder="Frühlingssemester 2027" value="' + esc((S.ui.pendingSem || {}).name || '') + '"></div><div class="row"><div class="fld" style="flex:1"><label for="ns_from">Von</label><input id="ns_from" type="date" value="' + esc((S.ui.pendingSem || {}).from || '') + '"></div><div class="fld" style="flex:1"><label for="ns_to">Bis</label><input id="ns_to" type="date" value="' + esc((S.ui.pendingSem || {}).to || '') + '"></div></div>';
   h += S.ui.confirmArch ? '<div style="color:var(--bad);margin-bottom:8px">Sicher? Alle Kurse und Ergebnisse wandern ins Archiv.</div><div class="row"><button class="btn danger" data-act="archive">Ja, archivieren</button><button class="btn ghost" data-act="cancelarch">Abbrechen</button></div>' : '<button class="btn" data-act="askarch">Archivieren und neu starten</button>';
   return h + '</div>';
@@ -539,6 +543,7 @@ document.addEventListener('click', e => {
     case 'tab': S.tab = d.id; render(); break;
     case 'task': go('task', { taskId: d.id }); break;
     case 'set': { const t = taskDef(S.taskId), cur = getV(S.courseId, S.taskId, d.k); const v = (t.type === 'pm') ? d.v : Number(d.v); setV(S.courseId, S.taskId, d.k, cur === v ? undefined : v); break; }
+    case 'lvl': { const have = lvSet(getV(S.courseId, S.taskId, d.k)), n = Number(d.v); const nx = have.includes(n) ? have.filter(x => x !== n) : [...have, n]; setV(S.courseId, S.taskId, d.k, nx.length ? { l: Object.fromEntries(nx.map(x => [x, 1])) } : undefined); break; }
     case 'addatt': addAtt(d.k); break;
     case 'delatt': { const v = getV(S.courseId, S.taskId, d.k); const arr = v && v.a ? Object.values(v.a) : []; arr.pop(); setV(S.courseId, S.taskId, d.k, arr.length ? { a: arr } : undefined); break; }
     case 'stg': { const m = Object.assign({}, stMap(getV(S.courseId, S.taskId, d.k))); if (!m[d.v]) m[d.v] = Array(S.stages[d.v].n).fill(0); (S.ui.stgSel = S.ui.stgSel || {})[d.k] = d.v; setV(S.courseId, S.taskId, d.k, { st: m }); render(); break; }
@@ -645,8 +650,19 @@ document.addEventListener('click', e => {
     case 'archprintall': { const a = S.archList.find(x => x.id === d.i); printHtml(inArch(a, ac => { const cc = ac.courses.find(x => x.id === d.c); return cc.kids.filter(k => certItems(cc, k).length || countComp(cc, k)).map(k => sheetFront(cc, k) + sheetBack(cc, k)).join(''); })); break; }
     case 'pwmail': FB.resetPassword(d.e).then(() => toast('Passwort-Mail an ' + d.e + ' gesendet.')).catch(err => toast(authErr(err))); break;
     case 'createusers': createUsers(); break;
+    case 'backup': doBackup(); break;
   }
 });
+async function doBackup() {
+  if (!leadOnly()) return;
+  try {
+    const out = { exportiert: new Date().toISOString() };
+    for (const p of ['config', 'courses', 'courseData', 'archive', 'users']) out[p] = (await FB.get(p)) || null;
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(out, null, 1)], { type: 'application/json' }));
+    a.download = 'skillspass-backup-' + new Date().toISOString().slice(0, 10) + '.json'; document.body.appendChild(a); a.click(); a.remove();
+    toast('Backup heruntergeladen.');
+  } catch (e) { console.error(e); toast(errText(e)); }
+}
 async function createUsers() {
   if (!leadOnly()) return;
   const lines = val('nu_list').split('\n').map(x => x.trim()).filter(Boolean), pw = val('nu_pw'), role = val('nu_role');
